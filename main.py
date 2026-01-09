@@ -15,61 +15,63 @@ def get_filtered_videos():
     youtube = build('youtube', 'v3', developerKey=API_KEY)
     data_limite = datetime.now(timezone.utc) - timedelta(days=5)
 
-    print(f"--- RELATORIO: {datetime.now().strftime('%d/%m/%Y')} ---\n")
+    print(f"--- RELATORIO UNIFICADO: {datetime.now().strftime('%d/%m/%Y')} ---\n")
+
+    # MUDANÇA: A memória agora é global, fora do loop dos países
+    ids_globais_vistos = set()
 
     for region in REGIONS:
-        print(f"=== {region} ===")
-        lista_final = []
-        ids_vistos = set()
+        print(f"=== VENDO REGIÃO: {region} ===")
+        lista_do_pais = []
 
         def processar_itens(items):
             for item in items:
                 video_id = item['id']
-                if video_id in ids_vistos: continue
+                
+                # Checa na memória global se esse vídeo já apareceu em OUTRO país
+                if video_id in ids_globais_vistos: 
+                    continue
                 
                 snippet = item['snippet']
                 content = item['contentDetails']
                 
-                # Filtros
-                if snippet.get('categoryId') != '10': continue # Só música
+                # Filtros normais
+                if snippet.get('categoryId') != '10': continue
                 
                 try:
                     publicado_em = datetime.fromisoformat(snippet['publishedAt'].replace('Z', '+00:00'))
-                    if publicado_em < data_limite: continue # Só recentes (5 dias)
+                    if publicado_em < data_limite: continue
                 except: continue
                     
                 duracao = isodate.parse_duration(content['duration'])
-                if duracao.total_seconds() > (20 * 60): continue # Só < 20min
+                if duracao.total_seconds() > (20 * 60): continue
                 
-                # --- FORMATAÇÃO NOVA ---
-                titulo = snippet['title'].replace(';', '') # Remove ; do titulo pra não quebrar formato
+                # Formatação
+                titulo = snippet['title'].replace(';', '')
                 link = f"https://www.youtube.com/watch?v={video_id}"
                 
-                ids_vistos.add(video_id)
-                
-                # AQUI MUDOU: Título; Link
-                lista_final.append(f"{titulo}; {link}")
+                # Adiciona na memória global
+                ids_globais_vistos.add(video_id)
+                lista_do_pais.append(f"{titulo}; {link}")
 
         try:
-            # Top 50 Geral
+            # Puxa dados
             req_geral = youtube.videos().list(
                 part="snippet,contentDetails", chart="mostPopular", regionCode=region, maxResults=50
             ).execute()
             processar_itens(req_geral.get('items', []))
             
-            # Top 30 Música
             req_musica = youtube.videos().list(
                 part="snippet,contentDetails", chart="mostPopular", regionCode=region, videoCategoryId='10', maxResults=30
             ).execute()
             processar_itens(req_musica.get('items', []))
             
-            # Imprime
-            if not lista_final:
-                print("Nenhum encontrado.")
-            else:
-                for linha in lista_final:
+            # Imprime só se tiver novidade nesse país
+            if lista_do_pais:
+                for linha in lista_do_pais:
                     print(linha)
-            print("") # Linha em branco entre países
+            else:
+                print("  (Todos os hits daqui já apareceram em países anteriores)")
 
         except Exception as e:
             print(f"Erro na região {region}: {e}")
