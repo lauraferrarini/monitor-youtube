@@ -2,7 +2,7 @@ name: Youtube Daily Scan
 
 on:
   schedule:
-    - cron: '0 9 * * *' # 06:00 Brasil
+    - cron: '0 9 * * *'
   workflow_dispatch:
 
 jobs:
@@ -12,16 +12,13 @@ jobs:
       - name: Baixar código
         uses: actions/checkout@v3
 
-      - name: Debug (Listar arquivos)
-        run: ls -R
-
       - name: Configurar Python
         uses: actions/setup-python@v4
         with:
           python-version: '3.9'
 
-      # MUDANÇA AQUI: Instalamos direto, sem procurar arquivo nenhum
-      - name: Instalar bibliotecas manualmente
+      # AQUI ESTÁ A MÁGICA: Instalamos direto, sem procurar arquivo nenhum
+      - name: Instalar bibliotecas na marra
         run: |
           pip install google-api-python-client isodate
 
