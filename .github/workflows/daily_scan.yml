@@ -9,11 +9,21 @@ jobs:
   run_script:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-python@v4
+      - name: Baixar código (Checkout)
+        uses: actions/checkout@v3
+
+      - name: ONDE ESTAO MEUS ARQUIVOS? (Debug)
+        run: ls -R
+
+      - name: Configurar Python
+        uses: actions/setup-python@v4
         with:
           python-version: '3.9'
-      - run: pip install -r requirements.txt
-      - env:
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Rodar scanner
+        env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: python main.py
