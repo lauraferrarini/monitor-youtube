@@ -17,7 +17,7 @@ def get_filtered_videos():
 
     print(f"--- RELATORIO UNIFICADO: {datetime.now().strftime('%d/%m/%Y')} ---\n")
 
-    # MUDANÇA: A memória agora é global, fora do loop dos países
+    # Memória Global (para não repetir vídeo que já apareceu em outro país)
     ids_globais_vistos = set()
 
     for region in REGIONS:
@@ -28,21 +28,30 @@ def get_filtered_videos():
             for item in items:
                 video_id = item['id']
                 
-                # Checa na memória global se esse vídeo já apareceu em OUTRO país
+                # 1. Checa memória global
                 if video_id in ids_globais_vistos: 
                     continue
                 
                 snippet = item['snippet']
                 content = item['contentDetails']
+                stats = item['statistics'] # Pegamos as estatísticas
                 
-                # Filtros normais
+                # 2. Filtro de Views (NOVO)
+                # Regra: Se NÃO for Brasil E tiver menos de 10k views -> Pula
+                views = int(stats.get('viewCount', 0))
+                if region != 'BR' and views < 10000:
+                    continue
+
+                # 3. Filtro de Categoria (Só música)
                 if snippet.get('categoryId') != '10': continue
                 
+                # 4. Filtro de Data (5 dias)
                 try:
                     publicado_em = datetime.fromisoformat(snippet['publishedAt'].replace('Z', '+00:00'))
                     if publicado_em < data_limite: continue
                 except: continue
                     
+                # 5. Filtro de Duração (< 20 min)
                 duracao = isodate.parse_duration(content['duration'])
                 if duracao.total_seconds() > (20 * 60): continue
                 
@@ -50,28 +59,34 @@ def get_filtered_videos():
                 titulo = snippet['title'].replace(';', '')
                 link = f"https://www.youtube.com/watch?v={video_id}"
                 
-                # Adiciona na memória global
+                # Adiciona na memória e na lista
                 ids_globais_vistos.add(video_id)
                 lista_do_pais.append(f"{titulo}; {link}")
 
         try:
-            # Puxa dados
+            # Note que adicionei "statistics" no parâmetro 'part'
             req_geral = youtube.videos().list(
-                part="snippet,contentDetails", chart="mostPopular", regionCode=region, maxResults=50
+                part="snippet,contentDetails,statistics", 
+                chart="mostPopular", 
+                regionCode=region, 
+                maxResults=50
             ).execute()
             processar_itens(req_geral.get('items', []))
             
             req_musica = youtube.videos().list(
-                part="snippet,contentDetails", chart="mostPopular", regionCode=region, videoCategoryId='10', maxResults=30
+                part="snippet,contentDetails,statistics", 
+                chart="mostPopular", 
+                regionCode=region, 
+                videoCategoryId='10', 
+                maxResults=30
             ).execute()
             processar_itens(req_musica.get('items', []))
             
-            # Imprime só se tiver novidade nesse país
             if lista_do_pais:
                 for linha in lista_do_pais:
                     print(linha)
             else:
-                print("  (Todos os hits daqui já apareceram em países anteriores)")
+                print("  (Sem novidades ou vídeos abaixo de 10k views)")
 
         except Exception as e:
             print(f"Erro na região {region}: {e}")
