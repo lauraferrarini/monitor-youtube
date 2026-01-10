@@ -1,4 +1,5 @@
 import os
+import json
 import isodate
 from googleapiclient.discovery import build
 from datetime import datetime, timedelta, timezone
@@ -6,80 +7,88 @@ from datetime import datetime, timedelta, timezone
 # 1. Configuração
 API_KEY = os.environ.get('YOUTUBE_API_KEY')
 REGIONS = ['US', 'FR', 'NL', 'DE', 'IT', 'PT', 'BR']
-ARQUIVO_HISTORICO = 'history.txt' # Mudou para .txt
+ARQUIVO_HISTORICO = 'history.json'
 
 def carregar_historico():
-    historico = {}
     if os.path.exists(ARQUIVO_HISTORICO):
         with open(ARQUIVO_HISTORICO, 'r', encoding='utf-8') as f:
-            for linha in f:
-                linha = linha.strip()
-                if not linha: continue
-                
-                # A linha é: ID; DADOS...
-                # Vamos separar na primeira ocorrência de "; "
-                partes = linha.split('; ', 1)
-                
-                if len(partes) == 2:
-                    vid_id = partes[0]
-                    dados = partes[1]
-                    historico[vid_id] = dados
-    return historico
+            return json.load(f)
+    return {}
 
 def salvar_historico_limpo(historico_dict):
     data_corte = (datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d')
-    
-    with open(ARQUIVO_HISTORICO, 'w', encoding='utf-8') as f:
-        for vid, dados in historico_dict.items():
-            # Extrai a data para verificar validade
-            # O formato em 'dados' é: "2026-01-10 || Título..."
-            if " || " in dados:
-                data_do_registro = dados.split(' || ')[0]
-            else:
-                data_do_registro = dados
-            
-            # Só salva se for recente
-            if data_do_registro > data_corte:
-                # AQUI É A MÁGICA DO FORMATO QUE VOCÊ QUER:
-                # ID; Data || Título; Link
-                f.write(f"{vid}; {dados}\n")
+    novo_historico = {}
 
+    for vid, dados in historico_dict.items():
+        if " || " in dados:
+            data_do_registro = dados.split(' || ')[0]
+        else:
+            data_do_registro = dados
+            
+        if data_do_registro > data_corte:
+            novo_historico[vid] = dados
+
+    with open(ARQUIVO_HISTORICO, 'w', encoding='utf-8') as f:
+        json.dump(novo_historico, f, indent=2, ensure_ascii=False)
+
+# --- FUNÇÃO DE LIMPEZA ATUALIZADA (LÓGICA DA 3ª LINHA) ---
 def limpar_titulo(snippet):
     titulo = snippet['title']
     descricao = snippet.get('description', '')
     
-    # Lógica da 3ª linha (Art Tracks)
+    # Divide a descrição em linhas
     linhas = descricao.split('\n')
+    
+    # Se tiver conteúdo suficiente e a primeira linha for a do "Provided"
     if len(linhas) >= 3 and 'Provided to YouTube by' in linhas[0]:
+        # Pega a terceira linha (índice 2), removendo espaços extras
         terceira_linha = linhas[2].strip()
+        
+        # Só substitui se a terceira linha não estiver vazia
         if terceira_linha:
             titulo = terceira_linha
             
     return titulo.replace(';', '')
 
+# --- REPARO DE DADOS ANTIGOS ---
 def reparar_historico_antigo(youtube, historico):
-    # Essa função adapta dados velhos para o novo formato se necessário
     ids_para_arrumar = []
     
+    # Procura registros antigos (formato antigo OU Art Tracks que foram salvos errado)
+    # Aqui, se você quiser forçar a re-verificação de TUDO, pode tirar o filtro,
+    # mas por padrão vamos focar em quem não tem o " || "
     for vid, dados in historico.items():
         if " || " not in dados:
             ids_para_arrumar.append(vid)
     
-    if not ids_para_arrumar: return
+    if not ids_para_arrumar:
+        return
+    
+    print(f"Detectados {len(ids_para_arrumar)} registros para reparo/atualização...")
 
     for i in range(0, len(ids_para_arrumar), 50):
         lote = ids_para_arrumar[i:i+50]
         ids_string = ",".join(lote)
+        
         try:
             req = youtube.videos().list(part="snippet", id=ids_string).execute()
+            
             for item in req.get('items', []):
                 vid = item['id']
-                data_orig = historico[vid]
-                titulo = limpar_titulo(item['snippet'])
+                snippet = item['snippet']
+                
+                # Mantém a data original, mas atualiza o título com a nova lógica
+                data_original = historico[vid].split(' || ')[0] if " || " in historico[vid] else historico[vid]
+                
+                titulo_novo = limpar_titulo(snippet)
                 link = f"https://www.youtube.com/watch?v={vid}"
-                historico[vid] = f"{data_orig} || {titulo}; {link}"
-        except: pass
+                
+                historico[vid] = f"{data_original} || {titulo_novo}; {link}"
+                
+        except Exception as e:
+            print(f"Erro ao reparar lote: {e}")
 
+# --- EXECUÇÃO PRINCIPAL ---
 def get_filtered_videos():
     if not API_KEY:
         print("ERRO: API Key não encontrada.")
@@ -91,7 +100,7 @@ def get_filtered_videos():
     
     historico = carregar_historico()
     
-    # Reparo (caso tenha sobrado lixo antigo)
+    # Executa o reparo antes de começar
     reparar_historico_antigo(youtube, historico)
     
     ids_sessao_atual = set()
@@ -126,11 +135,10 @@ def get_filtered_videos():
                 duracao = isodate.parse_duration(content['duration'])
                 if duracao.total_seconds() > (20 * 60): continue
                 
-                # Limpeza de título
+                # Aplica a limpeza de título (nova lógica da linha 3)
                 titulo_final = limpar_titulo(snippet)
                 link = f"https://www.youtube.com/watch?v={video_id}"
                 
-                # Formata a parte de dados (Direita do ponto e vírgula)
                 info_completa = f"{hoje_str} || {titulo_final}; {link}"
                 
                 ids_sessao_atual.add(video_id)
@@ -139,10 +147,14 @@ def get_filtered_videos():
                 lista_do_pais.append(f"{titulo_final}; {link}")
 
         try:
-            req_geral = youtube.videos().list(part="snippet,contentDetails,statistics", chart="mostPopular", regionCode=region, maxResults=50).execute()
+            req_geral = youtube.videos().list(
+                part="snippet,contentDetails,statistics", chart="mostPopular", regionCode=region, maxResults=50
+            ).execute()
             processar_itens(req_geral.get('items', []))
             
-            req_musica = youtube.videos().list(part="snippet,contentDetails,statistics", chart="mostPopular", regionCode=region, videoCategoryId='10', maxResults=30).execute()
+            req_musica = youtube.videos().list(
+                part="snippet,contentDetails,statistics", chart="mostPopular", regionCode=region, videoCategoryId='10', maxResults=30
+            ).execute()
             processar_itens(req_musica.get('items', []))
             
             if lista_do_pais:
