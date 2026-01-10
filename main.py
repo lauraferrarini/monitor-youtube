@@ -21,12 +21,10 @@ def salvar_historico_limpo(historico_dict):
     novo_historico = {}
 
     for vid, dados in historico_dict.items():
-        # O 'dados' agora pode ser só a data (versão antiga) ou "Data || Título..." (versão nova)
-        # Vamos extrair só a data para verificar a validade
         if " || " in dados:
             data_do_registro = dados.split(' || ')[0]
         else:
-            data_do_registro = dados
+            data_do_registro = dados # Formato antigo
             
         if data_do_registro > data_corte:
             novo_historico[vid] = dados
@@ -34,6 +32,63 @@ def salvar_historico_limpo(historico_dict):
     with open(ARQUIVO_HISTORICO, 'w', encoding='utf-8') as f:
         json.dump(novo_historico, f, indent=2, ensure_ascii=False)
 
+# Função auxiliar para limpar título (usada tanto no scan quanto no reparo)
+def limpar_titulo(snippet):
+    titulo = snippet['title']
+    descricao = snippet.get('description', '')
+
+    # Lógica do Art Track (Provided to YouTube by)
+    if 'Provided to YouTube by' in descricao:
+        linhas = descricao.split('\n')
+        for i, linha in enumerate(linhas):
+            if 'Provided to YouTube by' in linha and (i + 1) < len(linhas):
+                linha_abaixo = linhas[i+1].strip()
+                if linha_abaixo:
+                    titulo = linha_abaixo
+                    break
+    
+    return titulo.replace(';', '')
+
+# --- NOVA FUNÇÃO: REPARAR DADOS ANTIGOS ---
+def reparar_historico_antigo(youtube, historico):
+    ids_para_arrumar = []
+    
+    # 1. Identifica quem está no formato antigo (só data, sem " || ")
+    for vid, dados in historico.items():
+        if " || " not in dados:
+            ids_para_arrumar.append(vid)
+    
+    if not ids_para_arrumar:
+        return # Nada para fazer
+    
+    print(f"Detectados {len(ids_para_arrumar)} registros antigos. Atualizando nomes...")
+
+    # O YouTube aceita no máximo 50 IDs por vez. Vamos fazer em lotes.
+    for i in range(0, len(ids_para_arrumar), 50):
+        lote = ids_para_arrumar[i:i+50]
+        ids_string = ",".join(lote)
+        
+        try:
+            req = youtube.videos().list(part="snippet", id=ids_string).execute()
+            
+            for item in req.get('items', []):
+                vid = item['id']
+                snippet = item['snippet']
+                
+                # Reaproveita a data original que estava salva
+                data_original = historico[vid]
+                
+                # Pega o título novo formatado
+                titulo_novo = limpar_titulo(snippet)
+                link = f"https://www.youtube.com/watch?v={vid}"
+                
+                # Atualiza o dicionário
+                historico[vid] = f"{data_original} || {titulo_novo}; {link}"
+                
+        except Exception as e:
+            print(f"Erro ao tentar reparar lote de vídeos: {e}")
+
+# --- FUNÇÃO PRINCIPAL ---
 def get_filtered_videos():
     if not API_KEY:
         print("ERRO: API Key não encontrada.")
@@ -44,6 +99,10 @@ def get_filtered_videos():
     hoje_str = datetime.now().strftime('%Y-%m-%d')
     
     historico = carregar_historico()
+    
+    # 1. Tenta consertar o histórico antigo antes de começar
+    reparar_historico_antigo(youtube, historico)
+    
     ids_sessao_atual = set()
 
     print(f"--- RELATORIO UNIFICADO: {datetime.now().strftime('%d/%m/%Y')} ---\n")
@@ -56,7 +115,6 @@ def get_filtered_videos():
             for item in items:
                 video_id = item['id']
                 
-                # Checagens de memória
                 if video_id in ids_sessao_atual: continue
                 if video_id in historico: continue
                 
@@ -64,7 +122,6 @@ def get_filtered_videos():
                 content = item['contentDetails']
                 stats = item['statistics']
                 
-                # Filtros
                 views = int(stats.get('viewCount', 0))
                 if region != 'BR' and views < 10000: continue
                 
@@ -78,24 +135,10 @@ def get_filtered_videos():
                 duracao = isodate.parse_duration(content['duration'])
                 if duracao.total_seconds() > (20 * 60): continue
                 
-                # --- Tratamento do Título (Art Tracks) ---
-                titulo_final = snippet['title']
-                descricao = snippet.get('description', '')
-
-                if 'Provided to YouTube by' in descricao:
-                    linhas = descricao.split('\n')
-                    for i, linha in enumerate(linhas):
-                        if 'Provided to YouTube by' in linha and (i + 1) < len(linhas):
-                            linha_abaixo = linhas[i+1].strip()
-                            if linha_abaixo:
-                                titulo_final = linha_abaixo
-                                break
-
-                titulo_final = titulo_final.replace(';', '')
+                # Usa a função auxiliar
+                titulo_final = limpar_titulo(snippet)
                 link = f"https://www.youtube.com/watch?v={video_id}"
                 
-                # --- MUDANÇA AQUI: Formato do Histórico ---
-                # Formato: data || título; link
                 info_completa = f"{hoje_str} || {titulo_final}; {link}"
                 
                 ids_sessao_atual.add(video_id)
@@ -123,6 +166,7 @@ def get_filtered_videos():
         except Exception as e:
             print(f"Erro na região {region}: {e}")
 
+    # Salva tudo (os novos e os reparados)
     salvar_historico_limpo(historico)
 
 if __name__ == "__main__":
