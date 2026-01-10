@@ -11,15 +11,28 @@ ARQUIVO_HISTORICO = 'history.json'
 
 def carregar_historico():
     if os.path.exists(ARQUIVO_HISTORICO):
-        with open(ARQUIVO_HISTORICO, 'r') as f:
+        with open(ARQUIVO_HISTORICO, 'r', encoding='utf-8') as f:
             return json.load(f)
     return {}
 
 def salvar_historico_limpo(historico_dict):
+    # Data de corte: Hoje - 30 dias
     data_corte = (datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d')
-    novo_historico = {vid: data for vid, data in historico_dict.items() if data > data_corte}
-    with open(ARQUIVO_HISTORICO, 'w') as f:
-        json.dump(novo_historico, f, indent=2)
+    novo_historico = {}
+
+    for vid, dados in historico_dict.items():
+        # O 'dados' agora pode ser só a data (versão antiga) ou "Data || Título..." (versão nova)
+        # Vamos extrair só a data para verificar a validade
+        if " || " in dados:
+            data_do_registro = dados.split(' || ')[0]
+        else:
+            data_do_registro = dados
+            
+        if data_do_registro > data_corte:
+            novo_historico[vid] = dados
+
+    with open(ARQUIVO_HISTORICO, 'w', encoding='utf-8') as f:
+        json.dump(novo_historico, f, indent=2, ensure_ascii=False)
 
 def get_filtered_videos():
     if not API_KEY:
@@ -29,6 +42,7 @@ def get_filtered_videos():
     youtube = build('youtube', 'v3', developerKey=API_KEY)
     data_limite_postagem = datetime.now(timezone.utc) - timedelta(days=5)
     hoje_str = datetime.now().strftime('%Y-%m-%d')
+    
     historico = carregar_historico()
     ids_sessao_atual = set()
 
@@ -41,6 +55,8 @@ def get_filtered_videos():
         def processar_itens(items):
             for item in items:
                 video_id = item['id']
+                
+                # Checagens de memória
                 if video_id in ids_sessao_atual: continue
                 if video_id in historico: continue
                 
@@ -48,6 +64,7 @@ def get_filtered_videos():
                 content = item['contentDetails']
                 stats = item['statistics']
                 
+                # Filtros
                 views = int(stats.get('viewCount', 0))
                 if region != 'BR' and views < 10000: continue
                 
@@ -61,27 +78,29 @@ def get_filtered_videos():
                 duracao = isodate.parse_duration(content['duration'])
                 if duracao.total_seconds() > (20 * 60): continue
                 
-                # --- A MÁGICA DO TÍTULO ACONTECE AQUI ---
-                titulo_final = snippet['title'] # Começa com o original
+                # --- Tratamento do Título (Art Tracks) ---
+                titulo_final = snippet['title']
                 descricao = snippet.get('description', '')
 
-                # Se for vídeo de gravadora (Art Track), tenta achar a linha completa
                 if 'Provided to YouTube by' in descricao:
                     linhas = descricao.split('\n')
                     for i, linha in enumerate(linhas):
-                        # Acha a linha chave e verifica se existe uma linha logo abaixo
                         if 'Provided to YouTube by' in linha and (i + 1) < len(linhas):
                             linha_abaixo = linhas[i+1].strip()
-                            if linha_abaixo: # Se a linha não estiver vazia
+                            if linha_abaixo:
                                 titulo_final = linha_abaixo
-                                break # Achou, pode parar de procurar
+                                break
 
-                # Limpeza final (remove ponto e vírgula pra não quebrar CSV)
                 titulo_final = titulo_final.replace(';', '')
                 link = f"https://www.youtube.com/watch?v={video_id}"
                 
+                # --- MUDANÇA AQUI: Formato do Histórico ---
+                # Formato: data || título; link
+                info_completa = f"{hoje_str} || {titulo_final}; {link}"
+                
                 ids_sessao_atual.add(video_id)
-                historico[video_id] = hoje_str
+                historico[video_id] = info_completa
+                
                 lista_do_pais.append(f"{titulo_final}; {link}")
 
         try:
