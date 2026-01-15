@@ -31,32 +31,25 @@ def salvar_historico_limpo(historico_dict):
     with open(ARQUIVO_HISTORICO, 'w', encoding='utf-8') as f:
         json.dump(novo_historico, f, indent=2, ensure_ascii=False)
 
-# --- FUNÇÃO DE LIMPEZA ATUALIZADA (LÓGICA DA 3ª LINHA) ---
 def limpar_titulo(snippet):
     titulo = snippet['title']
     descricao = snippet.get('description', '')
     
-    # Divide a descrição em linhas
     linhas = descricao.split('\n')
-    
-    # Se tiver conteúdo suficiente e a primeira linha for a do "Provided"
     if len(linhas) >= 3 and 'Provided to YouTube by' in linhas[0]:
-        # Pega a terceira linha (índice 2), removendo espaços extras
         terceira_linha = linhas[2].strip()
-        
-        # Só substitui se a terceira linha não estiver vazia
         if terceira_linha:
             titulo = terceira_linha
             
     return titulo.replace(';', '')
 
-# --- REPARO DE DADOS ANTIGOS ---
+# --- REPARO DE DADOS ANTIGOS (AGORA INCLUI CANAL) ---
 def reparar_historico_antigo(youtube, historico):
     ids_para_arrumar = []
     
-    # Procura registros antigos (formato antigo OU Art Tracks que foram salvos errado)
-    # Aqui, se você quiser forçar a re-verificação de TUDO, pode tirar o filtro,
-    # mas por padrão vamos focar em quem não tem o " || "
+    # Se quiser forçar a atualização de tudo para incluir o canal, 
+    # você pode apagar o history.json ou mudar a lógica abaixo.
+    # Por padrão, ele arruma quem não tem o separador " || "
     for vid, dados in historico.items():
         if " || " not in dados:
             ids_para_arrumar.append(vid)
@@ -64,7 +57,7 @@ def reparar_historico_antigo(youtube, historico):
     if not ids_para_arrumar:
         return
     
-    print(f"Detectados {len(ids_para_arrumar)} registros para reparo/atualização...")
+    print(f"Detectados {len(ids_para_arrumar)} registros para atualização...")
 
     for i in range(0, len(ids_para_arrumar), 50):
         lote = ids_para_arrumar[i:i+50]
@@ -77,13 +70,16 @@ def reparar_historico_antigo(youtube, historico):
                 vid = item['id']
                 snippet = item['snippet']
                 
-                # Mantém a data original, mas atualiza o título com a nova lógica
                 data_original = historico[vid].split(' || ')[0] if " || " in historico[vid] else historico[vid]
                 
                 titulo_novo = limpar_titulo(snippet)
                 link = f"https://www.youtube.com/watch?v={vid}"
                 
-                historico[vid] = f"{data_original} || {titulo_novo}; {link}"
+                # --- NOVO: Pega o canal ---
+                canal = snippet.get('channelTitle', 'Desconhecido').replace(';', '')
+                
+                # Salva com 3 itens
+                historico[vid] = f"{data_original} || {titulo_novo}; {link}; {canal}"
                 
         except Exception as e:
             print(f"Erro ao reparar lote: {e}")
@@ -100,7 +96,6 @@ def get_filtered_videos():
     
     historico = carregar_historico()
     
-    # Executa o reparo antes de começar
     reparar_historico_antigo(youtube, historico)
     
     ids_sessao_atual = set()
@@ -135,16 +130,20 @@ def get_filtered_videos():
                 duracao = isodate.parse_duration(content['duration'])
                 if duracao.total_seconds() > (20 * 60): continue
                 
-                # Aplica a limpeza de título (nova lógica da linha 3)
                 titulo_final = limpar_titulo(snippet)
                 link = f"https://www.youtube.com/watch?v={video_id}"
                 
-                info_completa = f"{hoje_str} || {titulo_final}; {link}"
+                # --- MUDANÇA AQUI: Adicionando o Canal ---
+                canal = snippet.get('channelTitle', 'Desconhecido').replace(';', '')
+                
+                # Formato: Data || Título; Link; Canal
+                info_completa = f"{hoje_str} || {titulo_final}; {link}; {canal}"
                 
                 ids_sessao_atual.add(video_id)
                 historico[video_id] = info_completa
                 
-                lista_do_pais.append(f"{titulo_final}; {link}")
+                # Formato de Saída: Título; Link; Canal
+                lista_do_pais.append(f"{titulo_final}; {link}; {canal}")
 
         try:
             req_geral = youtube.videos().list(
