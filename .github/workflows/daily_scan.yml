@@ -4,7 +4,7 @@ on:
   schedule:
     # MUDANÇA AQUI: '1-5' significa Segunda a Sexta
     # 09:00 UTC = 06:00 Brasil
-    - cron: '0 8 * * 1-5'
+    - cron: '0 9 * * 1-5'
   workflow_dispatch: # O botão manual continua funcionando se você quiser rodar no sábado
 
 permissions:
